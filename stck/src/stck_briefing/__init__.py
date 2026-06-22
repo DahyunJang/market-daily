@@ -1,1 +1,0 @@
-"""Morning market briefing generator."""

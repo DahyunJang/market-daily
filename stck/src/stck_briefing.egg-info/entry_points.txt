@@ -1,4 +1,0 @@
-[console_scripts]
-stck-briefing = stck_briefing.cli:main
-stck-briefing-backtest = stck_briefing.cli_backtest:main
-stck-briefing-llm = stck_briefing.cli_llm:main

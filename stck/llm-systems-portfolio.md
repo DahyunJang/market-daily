@@ -1,15 +1,15 @@
-# LLM Systems / MLOps Platform Portfolio
+# 장다현 포트폴리오
 
 ## 프로젝트 목차
 
-| No | 프로젝트 | 기간 | 핵심 키워드 |
-| --- | --- | --- | --- |
-| 1 | Kubernetes Operator 기반 MLOps 플랫폼 | 2020.05 - 현재 | 리소스 구조화, 인증/인가, Workspace, Project, Zone |
-| 2 | 사내 E2E 테스트 및 장애 모니터링 시스템 | 2026.01 - 2026.04 | Chainsaw, Argo Workflows, GitOps, failure category, synthetic probe |
-| 3 | hcserve Continuous Batching 기반 모델 서빙 서버 연동 개발 | 2022.08 - 2023.11 | Python async server, continuous batching, KV cache, healthcheck |
-| 4 | 모델 운영 관리: Alert / 로그·사용량·과금 | 2022.01 - 현재 | Health check, alert routing, inference log, token usage, billing |
+| 프로젝트 | 기간 | 핵심 키워드 |
+| --- | --- | --- |
+| Kubernetes Operator 기반 MLOps 플랫폼 | 2020.05 - 현재 | 리소스 구조화, 인증/인가, Workspace, Project |
+| 사내 E2E 테스트 및 장애 모니터링 시스템 | 2026.01 - 2026.04 | Chainsaw, Argo Workflows, GitOps, failure category, synthetic probe |
+| Rust 기반 LLM 모델 서빙 API Server 개발 | 2022.08 - 2023.11 | Rust, HTTP API server, gRPC, continuous batching, 모델 엔진 연동, request routing, telemetry |
+| 모델 운영 관리: Telemetry / Alert / 로그·사용량·과금 | 2022.01 - 현재 | Telemetry, health check, alert routing, inference log, token usage, billing |
 
-## Project 1. Kubernetes Operator 기반 MLOps 플랫폼
+## Kubernetes Operator 기반 MLOps 플랫폼
 
 프로젝트 기간: 2020.05 - 현재
 
@@ -17,75 +17,70 @@
 
 Kubeflow, Knative/KServe 기반 ML 플랫폼 위에 사내 MLOps 플랫폼 기능을 제공하는 Kubernetes Operator를 개발했습니다. Kubeflow의 기본 multi-tenancy만으로는 조직/프로젝트 단위 권한, 프로젝트별 모니터링, 외부 트래픽 라우팅, 표준 machine type, APIKey 기반 접근 제어를 충분히 제공하기 어려웠기 때문에, 플랫폼 리소스 구조화와 인증/인가 설계를 분리해 control plane을 구성했습니다.
 
-### Workspace / Project / Zone 구조화
+### Workspace / Project 구조화
 
-Workspace, Project, Zone을 각각 다른 책임을 가진 플랫폼 리소스로 정의했습니다. Workspace는 조직과 사용자 소속의 경계, Project는 워크로드·권한·과금의 경계, Zone은 실제 배포 위치와 클러스터 자원의 경계로 두었습니다.
+Workspace와 Project를 각각 다른 책임을 가진 플랫폼 리소스로 정의했습니다. 하나의 Workspace 안에 여러 Project가 속하며, Workspace에 할당된 자원을 하위 Project들이 나눠 쓰는 구조로 모델링했습니다. Workspace는 조직, 사용자 소속, 리소스 할당을 묶는 상위 단위로 두고, Project는 워크로드·권한·과금의 경계로 두었습니다.
 
-- Workspace: 사용자, 그룹, 프로젝트 소속을 묶는 테넌트 경계
-- Project: 모델 학습, 서빙, 파이프라인, 로그, 사용량, 과금이 귀속되는 작업 단위
-- Zone: 클러스터, 네트워크, registry, storage, ingress, GPU pool을 묶은 배포 위치
+- Workspace: 사용자, 그룹, 여러 Project, 리소스 할당을 묶는 테넌트 경계
+- Project: Workspace에 속하며, 모델 학습, 서빙, 파이프라인, 로그, 사용량, 과금이 귀속되는 작업 단위
+- Workspace에 할당된 자원을 하위 Project들이 quota와 권한 정책에 따라 나눠 사용
 - Project 생성 시 namespace, quota, RoleBinding, ServiceAccount, Secret, endpoint, monitoring 리소스가 Operator reconciliation으로 생성되도록 설계
-- Zone allowlist와 placement 상태를 분리해 프로젝트가 허용된 배포 위치에만 워크로드를 생성하도록 제어
-- Zone별 endpoint, quota usage, health status를 Project status로 모아 API와 UI에서 조회 가능한 구조로 연결
-
-### 인증 및 인가 설계
-
-사용자 계정, APIKey, ServiceAccount 요청이 서로 다른 경로로 들어오더라도 같은 workspace/project role 모델로 평가되도록 인증/인가 흐름을 정리했습니다. API 서버는 서비스 권한을 판단하고, Operator는 판단 결과가 Kubernetes/Istio 정책 리소스로 적용되도록 생성 책임을 가졌습니다.
-
-- 사용자, APIKey, ServiceAccount를 요청 주체(principal)로 정규화하고 workspace/project role에 연결
-- APIKey는 외부 자동화와 SDK/CLI 접근 경로, ServiceAccount는 클러스터 내부 워크로드 실행 경로로 분리
-- workspace role과 project role을 기준으로 API action, 모델 registry 접근, project resource 접근 범위를 판단
-- API 서버의 권한 판단 결과를 Kubernetes RBAC, ServiceAccount, Secret, Istio AuthorizationPolicy 리소스로 생성
-- 모델 메타데이터 서비스, 모델 레지스트리, API gateway, APIKey 요청 주체 변환 계층 등 권한 판단이 필요한 주변 서비스가 동일한 요청 주체와 project role 모델을 사용하도록 연계
-- 플랫폼 정책 판단과 클러스터 정책 리소스 적용 책임을 분리해 권한 정책 변경과 리소스 reconcile 흐름을 독립적으로 관리
-
-### 아키텍처
 
 ```mermaid
 flowchart LR
-    User["User / SDK / CLI"] --> Gateway["Istio / API Gateway"]
-    Workload["ServiceAccount / Runtime"] --> Gateway
-    Gateway --> Principal["Request Principal Resolution<br/>User / APIKey / ServiceAccount"]
-    Principal --> Authz["Authorization<br/>Workspace Role / Project Role"]
-    Authz --> API["Platform API Server"]
-    API --> CRDs["Workspace / Project / Zone CRDs"]
-    CRDs --> Operator["Platform Operator"]
-    Operator --> Namespace["Namespace / Quota"]
-    Operator --> RBAC["RoleBinding / ServiceAccount / Secret"]
-    Operator --> Network["Istio Policy / Endpoint"]
-    Operator --> Monitoring["Project Monitoring"]
-    Network --> Runtime["Training / Serving Runtime"]
-    Runtime --> Status["Endpoint / Health / Usage Status"]
-    Status --> API
+    Workspace["Workspace<br/>조직 / 멤버 / 리소스 할당"] --> Project["Project<br/>워크로드 / 권한 / 과금"]
+    Project --> Resources["Namespace / RBAC / Quota"]
+```
+
+### 인증 및 인가 설계
+
+사용자 계정, APIKey, ServiceAccount 요청이 서로 다른 경로로 들어오더라도 같은 workspace/project role 모델로 평가되도록 인증/인가 흐름을 정리했습니다. Principal Mapper가 요청 주체를 정규화한 뒤, service 권한 판단 경로와 header 기반 Istio 정책 평가 경로로 나뉘도록 설계했습니다.
+
+- API Gateway에서 사용자/APIKey/ServiceAccount 요청을 수신하고 인증 컨텍스트를 전달
+- Principal Mapper가 APIKey와 ServiceAccount를 플랫폼 요청 주체(principal)로 정규화
+- Service 호출 경로에서는 Platform API Server가 요청 action, resource, workspace/project context를 구성하고 Policy Decision Service가 권한을 평가
+- Istio 정책 경로에서는 principal/project header를 보강해 Istio AuthorizationPolicy에서 평가되도록 연결
+
+```mermaid
+flowchart LR
+    Request["User / APIKey / ServiceAccount"] --> Gateway["API Gateway<br/>인증 context 전달"]
+    Gateway --> Mapper["Principal Mapper<br/>요청 주체 정규화"]
+    Mapper --> API["Platform API Server<br/>권한 판단 context 구성"]
+    Mapper --> Header["Header Enrichment<br/>principal / project"]
+    API --> PDP["Policy Decision Service<br/>role 평가"]
+    PDP --> Service["Backend Service<br/>요청 처리"]
+    Header --> Istio["Istio AuthorizationPolicy<br/>헤더 기반 평가"]
+    Istio --> Service
 ```
 
 ### 담당 업무
 
 #### 구조화
 
-- Workspace/Project/Zone 리소스 모델 설계 및 구현
-- Workspace는 테넌트/조직 경계, Project는 워크로드/권한/과금 경계, Zone은 클러스터 배포 경계로 분리
+- Workspace/Project 리소스 모델 설계 및 구현
+- Workspace는 테넌트/조직/리소스 할당 경계, Project는 Workspace 하위의 워크로드/권한/과금 경계로 분리
+- Workspace에 할당된 자원을 Project별 quota와 권한 정책으로 나눠 쓰는 구조 설계
 - namespace, quota, RoleBinding, ServiceAccount, Secret, network policy 기반 project isolation 구조 설계
-- Zone별 namespace, endpoint, quota usage, health status를 분리해 관리하는 placement 구조 설계
 - 프로젝트별 워크로드 헬스체크, 모니터링, 대시보드, 과금 기능을 Project 리소스 모델과 연결
 
 #### 인증 및 인가
 
 - 사용자·프로젝트별 Role/RBAC 구조화
 - APIKey, ServiceAccount, workspace/project role 기반 권한 모델 설계
-- APIKey를 사용자/서비스 요청 주체로 변환하는 계층과 정책 판단 계층 연계
-- 플랫폼 API 서버의 authorization 결과를 Operator가 Kubernetes RBAC, ServiceAccount, Secret, Istio policy로 적용하는 구조 설계
+- Principal Mapper 기반 APIKey/ServiceAccount 요청 주체 정규화 구조 연계
+- Policy Decision Service 기반 workspace/project role 평가 흐름 연계
+- Principal Mapper 이후 service 권한 판단 경로와 principal/project header 기반 Istio 정책 평가 경로로 분리되는 구조 설계
 - Istio, Kubeflow 설치, 매니페스트 관리 및 버전 업그레이드
 
 ### 효과
 
-- Kubeflow/KServe 위에서 부족했던 조직/프로젝트 단위 multi-tenancy를 Workspace/Project/Zone 리소스 모델로 보완
+- Kubeflow/KServe 위에서 부족했던 조직/프로젝트 단위 multi-tenancy를 Workspace/Project 리소스 모델로 보완
 - 프로젝트 생성 시 namespace, quota, RBAC, ServiceAccount, Secret, endpoint, monitoring 리소스가 Operator reconciliation으로 일관되게 수렴
 - 사용자 계정, APIKey, ServiceAccount 요청을 동일한 workspace/project role 구조로 연결
-- API 서버의 서비스 권한 판단과 Kubernetes/Istio 정책 리소스 생성을 분리해 정책 판단과 클러스터 적용 책임을 명확히 나눔
-- 모델 추론 운영에 필요한 인증/인가, 배포 위치, 모니터링, 사용량 집계, 과금 경로를 하나의 control plane 안에서 다룰 수 있게 함
+- API 서버의 서비스 권한 판단과 header 기반 Istio 정책 평가 경로를 분리해 애플리케이션 권한과 네트워크 정책 평가 책임을 명확히 나눔
+- 모델 추론 운영에 필요한 인증/인가, 리소스 할당, 모니터링, 사용량 집계, 과금 경로를 하나의 control plane 안에서 다룰 수 있게 함
 
-## Project 2. 사내 E2E 테스트 및 장애 모니터링 시스템
+## 사내 E2E 테스트 및 장애 모니터링 시스템
 
 프로젝트 기간: 2026.01 - 2026.04
 
@@ -106,18 +101,10 @@ MLOps 플랫폼의 핵심 사용자 경로를 주기적으로 검증하는 E2E �
 
 ```mermaid
 flowchart LR
-    Repo["mlx-e2e-test Repo"] --> CI["GitHub Actions<br/>kustomize build / apply"]
-    CI --> ArgoCD["Argo CD ApplicationSet"]
-    ArgoCD --> Clusters["6 Target Clusters"]
-    Clusters --> Cron["Argo Workflows CronWorkflow<br/>30m schedule"]
-    Cron --> Master["Master Workflow"]
-    Master --> Profiles["general / serving / storage / data / failure"]
-    Profiles --> Chainsaw["Chainsaw YAML Tests"]
-    Chainsaw --> Artifacts["Report / Full Log / Failure Context"]
-    Artifacts --> Categorizer["failure_category"]
-    Categorizer --> Metric["argo_workflows_e2e_test_result_total"]
-    Metric --> Grafana["Grafana Dashboard"]
-    Grafana --> Alert["Slack / PagerDuty"]
+    GitOps["GitOps 배포"] --> Cron["Argo CronWorkflow"]
+    Cron --> Test["Chainsaw E2E"]
+    Test --> Category["Failure Category"]
+    Category --> Alert["Grafana / Slack / PagerDuty"]
 ```
 
 ### 담당 업무
@@ -129,7 +116,7 @@ flowchart LR
 - 단발 assertion을 Ready 연속 성공 기준으로 전환해 flaky 테스트 안정화
 - 클러스터별 storage, registry, network 차이에 맞는 overlay와 test-dirs 구성 정비
 - e2e-report, chainsaw log, failure context 기반 failure category 자동 분류
-- `argo_workflows_e2e_test_result_total` metric에 test_dir, cluster, profile, result, failure_category label 구성
+- E2E 실행 결과를 테스트 범위, 대상 클러스터, 실행 프로파일, 성공/실패 여부, 실패 유형 기준으로 집계하는 지표 구성
 - Grafana dashboard와 Slack/PagerDuty 알림 라우팅 구성
 - 온콜 가이드를 정리해 Argo UI, main log, artifact, suspend/retry 흐름을 문서화
 
@@ -137,122 +124,105 @@ flowchart LR
 
 - 배포 직후 serving, pipeline, storage, auth, RBAC 등 주요 사용자 경로의 기능 회귀를 black-box로 검증
 - 단발성 flake를 줄이고, 반복 실패를 category 기반 운영 이벤트로 수집
-- 90분 window에서 동일 `(test_dir, cluster, failure_category)` 반복 실패를 감지해 단발 노이즈와 반복 장애를 분리
-- `assertion`, `validation`, `timeout`, `api_timeout` 계열은 PagerDuty로, `convergence`, `image_pull`, `scheduling`, `storage`, `rbac`, `webhook` 계열은 Slack 중심으로 라우팅
+- 일정 시간 안에 같은 테스트 범위, 클러스터, 실패 유형이 반복되는지 감지해 단발 노이즈와 반복 장애를 분리
+- 긴급한 기능 실패와 응답 지연은 PagerDuty로, 인프라 수렴 지연과 환경 문제는 Slack 중심으로 라우팅
 - Cilium CNI 지연, Istio xDS 전파 지연, admission webhook 문제, image pull 문제, scheduler lag 같은 인프라 신호를 사용자 신고 전에 감지할 수 있는 synthetic monitoring 역할로 확장
 
-## Project 3. hcserve Continuous Batching 기반 모델 서빙 서버 연동 개발
+## Rust 기반 LLM 모델 서빙 API Server 개발
 
 프로젝트 기간: 2022.08 - 2023.11
 
 ### 목표
 
-LLM 요청의 입력 길이와 생성 길이가 제각각인 환경에서 GPU를 효율적으로 사용하기 위해 도입된 hcserve continuous batching 서버를 플랫폼 실행 경로에 연결했습니다. 담당 범위는 모델 서버 전체 최적화가 아니라 Python 기반 비동기 모델 서버, Executor 연동, 모델 서버 healthcheck, 요청 상태·결과 처리, 로그·사용량 처리 경로였습니다.
+사내 LLM 모델 서빙 런타임의 Rust 기반 router 컴포넌트를 개발했습니다. 이 컴포넌트는 continuous batching 기반 모델 엔진 실행 경로를 외부 API로 노출하는 API server/router입니다. 모델 실행 엔진이나 엔진 내부 스케줄링 자체가 아니라, 외부 REST API와 내부 엔진 사이에서 요청을 검증하고, 엔진 상태를 기준으로 요청을 분배하며, gRPC 스트림 응답을 클라이언트 응답 형식으로 중계하는 역할을 담당합니다.
 
 ### 문제
 
-- LLM 요청은 요청별 입력 길이와 생성 길이가 달라 고정 batch 방식만으로 GPU 활용률을 높이기 어려움
-- 기존 dynamic batching은 batch 내 모든 요청이 끝날 때까지 다음 batch가 시작되기 어려워 빈 slot이 생김
-- 요청이 완료되거나 취소되었을 때 batch와 KV cache에서 즉시 제거해야 불필요한 decode 연산과 메모리 사용을 줄일 수 있음
-- KV cache 용량이 batch admission과 decode loop의 핵심 제약 조건으로 동작
-- 모델 서버 상태, 요청 처리 상태, 결과 전달, 로그/사용량 처리가 서빙 런타임과 안정적으로 연결되어야 함
-- REST API/router 계층과 모델 엔진 계층이 gRPC로 분리되어 있어 경계 인터페이스가 명확해야 함
+- 외부 API는 텍스트 생성, feature 생성, tokenization, 모델 정보 조회, 상태 확인, 운영 지표 조회 기능을 제공해야 함
+- 내부 모델 실행과 continuous batching은 모델 엔진 스케줄러와 vLLM 기반 실행 엔진이 담당하며, router는 gRPC 기반으로 추론 요청, 상태 확인, 요청 취소를 중계해야 함
+- 여러 엔진이 동시에 떠 있는 구조에서 엔진별 처리 상태와 동시 처리 한도를 기준으로 요청을 분배해야 함
+- continuous batching 기반 생성 요청에서 streaming/non-streaming 응답, 입력 검증 오류, 과부하, 생성 실패, client 연결 종료를 일관된 API 응답으로 처리해야 함
+- 운영 관점에서 요청 대기, 추론 지연, 첫 토큰 응답 시간, 사용량, 엔진 처리 지연을 telemetry로 노출해야 함
 
 ### 아키텍처
 
 ```mermaid
 flowchart LR
-    Client["Client"] --> Router["API / Router"]
-    Router --> Executor["Executor"]
-    Executor --> Health["Model Server Healthcheck"]
-    Health --> Server["Python Async Model Server"]
-    Server --> Scheduler["hcserve Scheduler"]
-    Scheduler --> Prefill["Prefill"]
-    Prefill --> KV["KV Cache"]
-    KV --> Decode["Decode Loop"]
-    Decode --> Filter["Filter Completed / Cancelled"]
-    Filter --> KV
-    Filter --> Result["Result / Status Update"]
-    Result --> Logs["Inference Log / Usage"]
+    Client["Client"] --> Router["Rust HTTP API Router<br/>request validation"]
+    Router --> Queue["Request Queue<br/>concurrency control"]
+    Queue --> Select["Engine Selection<br/>status / capacity"]
+    Select --> Engine["Model Engine<br/>continuous batching"]
+    Engine --> Response["Streaming / JSON Response"]
 ```
+
+운영 지표와 분산 추적은 요청 처리 흐름과 분리된 telemetry 경로로 수집·노출했습니다.
 
 ### 담당 업무
 
-- Python 기반 비동기 모델 서버의 요청 처리 경로 개발
-- hcserve continuous batching 기반 모델 서빙 서버와 플랫폼 실행 경로 연동
-- Executor와 모델 서버 사이의 요청 처리 가능 상태 확인 및 요청 처리 경로 연동
-- 모델 서버 healthcheck 및 요청 처리 상태 확인 경로 개발
-- 요청 결과 전달, 상태 업데이트, 로그/사용량 처리 경로 개발
-- prefill/decode/filter 흐름 기반 continuous batching 처리 구조 분석 및 운영 경로 연동
-- KV cache 가용량 기반 batch 편입 조건과 요청 완료·취소 처리 흐름 검증
-- 모델 추론 요청, 응답, 로그, 토큰 사용량 처리 구조 개발
+- Rust 기반 LLM 모델 서빙 HTTP API server 개발
+- 텍스트 생성, feature 생성, tokenization, 모델 정보 조회, 상태 확인, 운영 지표 조회 API 구성
+- tokenizer 기반 입력 검증, max input length, max total tokens, stop sequence 제한 처리
+- 요청 queue와 전체/엔진별 동시 처리 한도 처리
+- continuous batching 기반 모델 엔진과 gRPC로 통신하는 엔진별 client 경로 연동
+- 엔진별 상태와 처리 예상 시간을 수집해 요청 대상 엔진 선택
+- streaming 응답은 스트리밍 이벤트로, non-streaming 응답은 최종 JSON 응답으로 변환
+- client 연결 종료 또는 streaming 응답 전달 실패 시 엔진 요청 취소 처리
+- 요청 처리 시간, 대기 시간, 첫 토큰 응답 시간, 추론 시간, 생성 토큰 수, 엔진 처리 지연, cache 활용률 지표 노출
 
 ### 효과
 
-- 요청 완료 시 즉시 결과를 반환하고 빈 batch slot에 신규 요청을 편입하는 continuous batching 구조를 운영 경로에 연결
-- prefill과 decode loop를 분리하고, KV cache에 등록된 요청만 반복 decode하는 처리 흐름을 모델 서버 운영 경로와 연결
-- 완료/취소된 요청을 filter 단계에서 제거해 불필요한 연산과 KV cache 점유를 줄이는 흐름 검증
-- KV cache capacity를 scheduler 입력으로 사용해 GPU memory 제약 안에서 batch admission을 조절하는 구조를 다룸
-- 전체 serving 개선 과제는 queue 기반 요청 처리와 hcserve 도입을 포함해 throughput과 GPU 사용 효율을 크게 개선했으며, 담당 범위는 hcserve와 맞물리는 Executor 연동, healthcheck, 상태·결과 처리, 로그·사용량 경로로 한정
+- continuous batching 기반 모델 실행 경로를 REST/streaming API로 안정적으로 노출
+- 외부 REST API와 내부 모델 실행 엔진 사이의 책임 경계를 분리해 모델 실행부 교체와 API 운영을 독립적으로 다룰 수 있게 함
+- 엔진 상태와 엔진별 동시 처리 한도를 반영해 요청을 분배하고, 처리 가능한 엔진이 없을 때는 과부하 응답으로 빠르게 실패 처리
+- streaming/non-streaming 응답, 입력 검증, 과부하, 생성 실패, 요청 취소 흐름을 같은 router 계층에서 일관되게 처리
+- healthcheck와 readiness를 단순 프로세스 상태가 아니라 모델 엔진 상태와 probe 응답 기준으로 판단
+- 요청 대기, 추론 처리, 첫 토큰 응답, 사용량, 엔진 지연 지표를 노출해 모델 serving API server의 병목과 지연 구간을 관찰할 수 있게 함
 
-## Project 4. 모델 운영 관리: Alert / 로그·사용량·과금
+## 모델 운영 관리: Telemetry / Alert / 로그·사용량·과금
 
 프로젝트 기간: 2022.01 - 현재
 
 ### 목표
 
-모델 배포 이후 운영에 필요한 기능을 두 축으로 개발했습니다. 첫 번째는 엔드포인트 헬스체크, 지표 수집, Grafana alert, 알림 라우팅 컴포넌트를 이용한 장애 감지와 사용자 알림입니다. 두 번째는 인퍼런스 로그, 토큰 사용량, 프로젝트별 사용량, 과금 데이터를 수집하는 운영 데이터 파이프라인입니다.
+모델 배포 이후 운영에 필요한 telemetry 수집과 활용 기능을 두 축으로 개발했습니다. 첫 번째는 엔드포인트 헬스체크, 런타임/인프라 지표 수집, Grafana alert, 알림 라우팅 컴포넌트를 이용한 장애 감지와 사용자 알림입니다. 두 번째는 인퍼런스 로그, 토큰 사용량, 프로젝트별 사용량, 과금 데이터를 수집하는 운영 데이터 파이프라인입니다.
 
 ### Healthcheck / Alert
 
-모델 pod가 Ready 상태여도 실제 endpoint가 사용자 요청에 정상 응답하지 못하는 경우가 있어, pod 상태가 아니라 실제 요청/응답 기준의 healthcheck가 필요했습니다. 또한 운영자가 보는 중앙 지표와 사용자가 보는 프로젝트별 지표를 분리하고, non-2xx 응답이나 healthcheck 실패를 사용자 채널로 전달해야 했습니다.
+모델 pod가 Ready 상태여도 실제 endpoint가 사용자 요청에 정상 응답하지 못하는 경우가 있어, pod 상태가 아니라 실제 요청/응답 기준의 healthcheck telemetry가 필요했습니다. 또한 운영자가 보는 중앙 지표와 사용자가 보는 프로젝트별 지표를 분리하고, non-2xx 응답이나 healthcheck 실패를 사용자 채널로 전달해야 했습니다.
 
-- endpoint healthcheck 명세(method, path, body, period)를 기준으로 주기 요청 실행
-- healthcheck 응답 코드, latency, 실패 상태를 Prometheus metric으로 노출
+- endpoint healthcheck 설정을 기준으로 주기 요청 실행
+- healthcheck 응답 상태, 지연 시간, 실패 여부를 운영 지표로 노출
 - node-exporter, dcgm-exporter, kube-state-metrics, platform custom exporter, executor metrics를 중앙 지표 저장소로 수집
 - VictoriaMetrics 기반 중앙 지표 저장소와 프로젝트별 Prometheus/Grafana 제공 구조 연계
-- federation/filtering 기반으로 프로젝트별 metric isolation 구성
+- 프로젝트별로 운영 지표가 분리되어 조회되도록 격리 구조 구성
 - Grafana alert webhook을 알림 라우팅 컴포넌트에서 사용자별 메일/메신저 채널 형식으로 가공
 
 ```mermaid
 flowchart LR
-    Spec["Health Check Spec"] --> Checker["Health Checker"]
-    Checker --> Endpoint["Model Endpoint"]
-    Endpoint --> HMetric["Health Metrics"]
-    Runtime["Runtime / Executor Metrics"] --> VM["VictoriaMetrics"]
-    Node["node-exporter / dcgm-exporter"] --> VM
-    KSM["kube-state-metrics"] --> VM
-    HMetric --> VM
-    VM --> Fed["Project Prometheus<br/>Federation / Filtering"]
-    Fed --> Grafana["Project Grafana"]
-    Grafana --> Alert["Grafana Alert"]
-    Alert --> Sidecar["Alert Router"]
-    Sidecar --> Channel["Mail / Messenger"]
+    Spec["Healthcheck Spec"] --> Check["Endpoint Check"]
+    Check --> Metric["Health Telemetry"]
+    Metric --> Grafana["Project Grafana"]
+    Grafana --> Router["Alert Router"]
+    Router --> Channel["Mail / Messenger"]
 ```
 
 ### 로그 수집 / 사용량 / 과금
 
-추론 요청이 증가하면서 요청 로그, 토큰 사용량, 프로젝트별 usage를 대시보드와 과금 데이터로 연결해야 했습니다. 과금 데이터는 특정 기간의 metric과 metadata를 기준으로 수집하고, 파일 저장과 object storage 업로드, backfill, 실패 workflow 재실행이 가능한 구조가 필요했습니다.
+추론 요청이 증가하면서 요청 로그, 토큰 사용량, 프로젝트별 usage를 telemetry 데이터로 수집해 대시보드와 과금 데이터로 연결해야 했습니다. 과금 데이터는 특정 기간의 운영 지표와 메타데이터를 기준으로 수집하고, 파일 저장과 object storage 업로드, backfill, 실패 workflow 재실행이 가능한 구조가 필요했습니다.
 
 - 인퍼런스 요청/응답 로그 적재 구조 개발
 - 토큰 사용량과 프로젝트별 usage 집계 기능 개발
-- 로그와 사용량 데이터를 프로젝트별 대시보드와 과금 데이터로 연결
+- 로그와 사용량 telemetry를 프로젝트별 대시보드와 과금 데이터로 연결
 - 기간 단위 billing metadata 수집, 파일 저장, object storage bucket 업로드 workflow 연계
 - billing backfill, 과금 식별자 보정, 실패 workflow 재실행 흐름 운영
 - Argo Workflow/CronWorkflow 기반으로 일 단위 수집과 재처리 흐름 구성
 
 ```mermaid
 flowchart LR
-    Runtime["Inference Runtime"] --> LogCollector["Inference Log Collector"]
-    Runtime --> UsageCollector["Token / Usage Collector"]
-    LogCollector --> LogStorage["Log Storage"]
-    UsageCollector --> UsageDB["Usage DB"]
-    LogStorage --> Dashboard["Project Dashboard"]
-    UsageDB --> Dashboard
-    UsageDB --> Billing["Billing Workflow"]
-    Billing --> File["Billing Metadata File"]
-    File --> ObjectStorage["Object Storage Bucket"]
-    Cron["Argo CronWorkflow"] --> Billing
+    Runtime["Inference Runtime"] --> Collect["Log / Usage Telemetry"]
+    Collect --> Dashboard["Project Dashboard"]
+    Collect --> Billing["Billing Workflow"]
+    Billing --> Storage["Object Storage"]
     Backfill["Backfill / Retry"] --> Billing
 ```
 
@@ -260,17 +230,17 @@ flowchart LR
 
 #### Healthcheck / Alert
 
-- 모델 endpoint healthcheck 명세 기반 주기 요청 및 응답 지표 생성
-- Healthcheck custom resource 기반 상태 조회와 Prometheus metric 노출 흐름 연계
+- 모델 endpoint healthcheck 설정 기반 주기 요청 및 응답 telemetry 생성
+- Healthcheck 리소스 기반 상태 조회와 운영 지표 노출 흐름 연계
 - non-2xx 응답 등 비정상 상태를 Grafana alert와 알림 라우팅 컴포넌트로 연결
 - node-exporter, dcgm-exporter, kube-state-metrics, platform custom exporter, executor metrics 기반 지표 수집 구조 개발
 - VictoriaMetrics 기반 중앙 지표 저장소 구조 적용
-- 프로젝트별 Prometheus/Grafana 제공 및 federation/filtering 기반 metric isolation 구조 개발
+- 프로젝트별 Prometheus/Grafana 제공 및 지표 격리 구조 개발
 
 #### 로그 수집 / 사용량 / 과금
 
 - 인퍼런스 로그 적재 구조 개발
-- 토큰 사용량 집계 기능 개발
+- 토큰 사용량 telemetry 집계 기능 개발
 - 프로젝트별 사용량 기반 과금 시스템 개발
 - 기간 단위 billing metadata 수집, 파일 저장, object storage 업로드 workflow 연계
 - billing backfill, 과금 식별자 보정, 실패 workflow 재실행 흐름 운영
@@ -280,7 +250,7 @@ flowchart LR
 
 - 모델 endpoint의 실제 요청/응답 기준 healthcheck를 제공해 pod readiness만으로는 알 수 없는 서비스 상태를 확인
 - 중앙 운영 지표와 프로젝트별 관측 UI를 분리해 운영자와 사용자 관점을 함께 제공
-- federation/filtering으로 프로젝트별 metric isolation을 구성해 사용자가 자신의 프로젝트 지표만 볼 수 있게 함
+- 프로젝트별 지표 격리를 구성해 사용자가 자신의 프로젝트 지표만 볼 수 있게 함
 - 알림 라우팅 컴포넌트로 Grafana webhook을 사용자별 메일/메신저 채널에 맞게 가공
-- 인퍼런스 로그와 토큰 사용량을 프로젝트별 대시보드와 과금 데이터로 연결
+- 인퍼런스 로그와 토큰 사용량 telemetry를 프로젝트별 대시보드와 과금 데이터로 연결
 - daily/backfill workflow를 통해 누락 데이터 보정과 재수집이 가능하게 함
